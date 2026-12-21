@@ -289,33 +289,6 @@ Kirigami.AbstractApplicationWindow {
                     readonly property var shown: win.apps.filter(a =>
                         (category === "All" || a.category === category) &&
                         (query === "" || (a.name + " " + a.description).toLowerCase().indexOf(query.toLowerCase()) >= 0))
-                    // Icon names to try for each app, besides its id and packages.
-                    readonly property var iconNames: ({
-                        "chromium": ["chromium", "chromium-browser", "org.chromium.Chromium"],
-                        "thunderbird": ["org.mozilla.Thunderbird", "thunderbird"],
-                        "qbittorrent": ["org.qbittorrent.qBittorrent", "qbittorrent"],
-                        "tor-browser": ["torbrowser", "org.torproject.torbrowser-launcher"],
-                        "telegram": ["org.telegram.desktop", "telegram"],
-                        "signal": ["signal-desktop", "org.signal.Signal"],
-                        "element": ["element-desktop", "io.element.Element"],
-                        "libreoffice": ["libreoffice-startcenter", "libreoffice-main"],
-                        "keepassxc": ["org.keepassxc.KeePassXC", "keepassxc"],
-                        "kcalc": ["org.kde.kcalc", "accessories-calculator"],
-                        "gimp": ["org.gimp.GIMP", "gimp"],
-                        "krita": ["org.kde.krita", "krita"],
-                        "inkscape": ["org.inkscape.Inkscape", "inkscape"],
-                        "haruna": ["org.kde.haruna", "haruna"],
-                        "elisa": ["org.kde.elisa", "elisa"],
-                        "obs": ["com.obsproject.Studio", "obs"],
-                        "kdenlive": ["org.kde.kdenlive", "kdenlive"],
-                        "vscode": ["visual-studio-code", "com.visualstudio.code", "code"],
-                        "neovim": ["nvim", "neovim"],
-                        "lutris": ["net.lutris.Lutris", "lutris"],
-                        "prismlauncher": ["org.prismlauncher.PrismLauncher", "prismlauncher"],
-                        "kdeconnect": ["kdeconnect", "org.kde.kdeconnect.app"],
-                        "filelight": ["org.kde.filelight", "filelight"]
-                    })
-
                     SearchBox {
                         id: search
                         Layout.fillWidth: true
@@ -344,7 +317,7 @@ Kirigami.AbstractApplicationWindow {
                         delegate: ItemRow {
                             required property var modelData
                             width: ListView.view.width
-                            iconNames: (appsPage.iconNames[modelData.id] || []).concat([modelData.id], modelData.packages || [])
+                            iconNames: modelData.icons || [modelData.id]
                             title: modelData.name
                             subtitle: modelData.description
                             StatusPill { visible: modelData.installed; text: "Installed" }
