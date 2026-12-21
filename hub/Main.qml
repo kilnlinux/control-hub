@@ -120,6 +120,7 @@ Kirigami.AbstractApplicationWindow {
         target: runner
         function onOutput(line) { win.log += line + "\n" }
         function onFinished(tag, code, out, err) {
+            if (tag.startsWith("setting:")) { settings.result(tag.slice(8), code, out, err); return }
             if (tag === "plan") { planDialog.load(code, out, err); return }
             if (tag.startsWith("show:") || tag.startsWith("size:")) { win.storeModuleInfo(tag, code, out); return }
             if (["modules", "apps", "kernels", "updates"].indexOf(tag) >= 0) {
@@ -135,11 +136,17 @@ Kirigami.AbstractApplicationWindow {
                 return
             }
             // A change finished.
+            if (tag === "settings") {
+                win.log += err
+                settings.refresh()
+            }
             const label = win.pendingLabel
             win.pending = ""
             if (code === 0) showPassiveNotification(label + ": done")
             else if (code === 126 || code === 127) showPassiveNotification("Cancelled")
             else win.error = label + " failed (exit " + code + ")."
+            if (tag === "settings" && code !== 0 && win.error && win.log.trim())
+                win.error = win.log.trim().split("\n").pop()
             if (tag === "update") { win.updates = null; win.checkUpdates() }
             win.refresh(tag === "kernel" ? "kernels" : tag === "app" ? "apps" : "all")
         }
@@ -194,7 +201,8 @@ Kirigami.AbstractApplicationWindow {
                     { text: "Apps", icon: "view-app-grid-symbolic", fallback: "applications-all" },
                     { text: "Modules", icon: "hexagon-shape-symbolic", fallback: "preferences-plugin" },
                     { text: "Kernels", icon: "show-gpu-effects-symbolic", fallback: "cpu" },
-                    { text: "Updates", icon: "download-symbolic", fallback: "download" }
+                    { text: "Updates", icon: "download-symbolic", fallback: "download" },
+                    { text: "Settings", icon: "settings-configure-symbolic", fallback: "configure" }
                 ]
                 delegate: NavItem {
                     required property var modelData
@@ -472,6 +480,19 @@ Kirigami.AbstractApplicationWindow {
                         }
                     }
                 }
+
+                Page {
+                    title: "Settings"
+                    subtitle: "Manage update checks and software sources."
+                    Settings {
+                        id: settings
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        windowState: win
+                        onPlanRequested: m => planDialog.ask(m)
+                        onWarningRequested: aurWarning.open()
+                    }
+                }
             }
         }
     }
@@ -655,6 +676,36 @@ Kirigami.AbstractApplicationWindow {
             topPadding: 24
             bottomPadding: 8
             Accessible.role: Accessible.Heading
+        }
+    }
+
+    GlassDialog {
+        id: aurWarning
+        objectName: "aurWarning"
+        title: "Enable AUR access?"
+        contentItem: ColumnLayout {
+            spacing: Tokens.gap
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: Tokens.text
+                text: "Anyone can upload AUR packages. They are not reviewed by Arch or Kiln and can run harmful commands. Read the build files before installing."
+            }
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: Tokens.textSecondary
+                text: "This runs a full system upgrade and installs paru from [kiln]. Use paru in a terminal. Hub does not search or install AUR packages."
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                PillButton { text: "Cancel"; onClicked: aurWarning.close() }
+                PillButton {
+                    text: "Install paru"
+                    kind: "filled"
+                    onClicked: { aurWarning.close(); settings.apply("aur", true) }
+                }
+            }
         }
     }
 
