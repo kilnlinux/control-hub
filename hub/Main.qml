@@ -1,17 +1,21 @@
 // Kiln Hub: apps, modules, kernels and updates, all through kilnctl.
-// Kirigami, so it looks and behaves like the rest of Plasma.
+// The Kiln look (glass, minimal, Material 3); every colour and size comes
+// from Tokens.qml. Kirigami supplies icons, units and the window.
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
 
-Kirigami.ApplicationWindow {
+Kirigami.AbstractApplicationWindow {
     id: win
-    width: Kirigami.Units.gridUnit * 56
-    height: Kirigami.Units.gridUnit * 38
-    minimumWidth: Kirigami.Units.gridUnit * 34
-    minimumHeight: Kirigami.Units.gridUnit * 24
+    width: 980
+    height: 680
+    minimumWidth: 720
+    minimumHeight: 480
     title: "Kiln Hub"
+    // Glass where KWin blurs behind the window, otherwise solid (see Look).
+    color: look.glass ? Tokens.glassWindow : Tokens.solidWindow
 
     property var modules: []
     property var apps: []
@@ -23,8 +27,11 @@ Kirigami.ApplicationWindow {
     property string pendingLabel: ""
     property string log: ""
     property string error: ""           // shown as a banner on every page
-
-    readonly property var pages: [appsPage, modulesPage, kernelsPage, updatesPage]
+    property int page: 0
+    // Per module, for its row: services and package count (module show) and
+    // what turning it on would install (--dry-run). Read-only kilnctl calls.
+    property var moduleInfo: ({})
+    property var infoQueue: []
 
     function refresh(what) {
         if (what === "modules" || what === "all") runner.query("modules", ["module", "list"])
@@ -43,12 +50,64 @@ Kirigami.ApplicationWindow {
         pendingLabel = label
         runner.change(kind, args)
     }
-    function show(i) {
-        pageStack.clear()
-        pageStack.push(pages[i])
-    }
+    function show(i) { page = i }
     function bytes(n) {
         return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB"
+    }
+    // Module details, one query at a time so startup stays light.
+    function loadModuleInfo() {
+        const q = []
+        for (const m of modules) {
+            q.push(["show:" + m.id, ["module", "show", m.id]])
+            if (!m.enabled) q.push(["size:" + m.id, ["--dry-run", "module", "enable", m.id]])
+        }
+        infoQueue = q
+        nextModuleInfo()
+    }
+    function nextModuleInfo() {
+        if (!infoQueue.length) return
+        const q = infoQueue.slice()
+        const [tag, args] = q.shift()
+        infoQueue = q
+        runner.query(tag, args)
+    }
+    function storeModuleInfo(tag, code, out) {
+        const [what, id] = tag.split(":")
+        const info = Object.assign({}, moduleInfo)
+        const m = Object.assign({}, info[id] || {})
+        if (code === 0) {
+            try {
+                const v = JSON.parse(out)
+                if (what === "show") {
+                    m.services = (v.Services && v.Services.Enable) || []
+                    m.packages = ((v.Packages && v.Packages.Required) || []).length
+                } else {
+                    m.size = v.installed_size_bytes || 0
+                    m.newPackages = (v.install || []).length
+                }
+            } catch (e) {}
+        }
+        info[id] = m
+        moduleInfo = info
+        nextModuleInfo()
+    }
+    function moduleDetail(mod) {
+        const i = moduleInfo[mod.id]
+        if (!i) return ""
+        const parts = []
+        if (mod.enabled && i.packages !== undefined) parts.push(i.packages + (i.packages === 1 ? " package" : " packages"))
+        else if (i.size !== undefined) parts.push(i.newPackages ? "Adds " + bytes(i.size) : "Nothing new to install")
+        if (i.services !== undefined)
+            parts.push(i.services.length ? (i.services.length === 1 ? "Service " : "Services ") + i.services.join(", ") : "No services")
+        return parts.join(" · ")
+    }
+    function updatesSummary() {
+        if (pending === "update:system") return "Updating…"
+        if (checking) return "Checking for updates…"
+        if (updates === null) return "Updates not checked yet"
+        const t = " · checked " + Qt.formatTime(checkedAt, "hh:mm")
+        return updates.length === 0 ? "Up to date" + t
+            : updates.length + (updates.length === 1 ? " update ready" : " updates ready") + t
     }
 
     Component.onCompleted: {
@@ -62,12 +121,13 @@ Kirigami.ApplicationWindow {
         function onOutput(line) { win.log += line + "\n" }
         function onFinished(tag, code, out, err) {
             if (tag === "plan") { planDialog.load(code, out, err); return }
+            if (tag.startsWith("show:") || tag.startsWith("size:")) { win.storeModuleInfo(tag, code, out); return }
             if (["modules", "apps", "kernels", "updates"].indexOf(tag) >= 0) {
                 if (tag === "updates") { win.checking = false; win.checkedAt = new Date() }
                 if (code !== 0) { win.error = err.trim() || ("kilnctl exited with " + code); return }
                 try {
                     const v = JSON.parse(out)
-                    if (tag === "modules") win.modules = v
+                    if (tag === "modules") { win.modules = v; win.loadModuleInfo() }
                     else if (tag === "apps") win.apps = v
                     else if (tag === "kernels") win.kernels = v
                     else win.updates = v
@@ -85,379 +145,529 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    globalDrawer: Kirigami.GlobalDrawer {
-        title: "Kiln Hub"
-        titleIcon: "kiln"
-        modal: false
-        collapsible: true
-        actions: [
-            Kirigami.Action { text: "Apps"; icon.name: "applications-all"; checkable: true; checked: pageStack.currentItem === appsPage; onTriggered: win.show(0) },
-            Kirigami.Action { text: "Modules"; icon.name: "preferences-plugin"; checkable: true; checked: pageStack.currentItem === modulesPage; onTriggered: win.show(1) },
-            Kirigami.Action { text: "Kernels"; icon.name: "cpu"; checkable: true; checked: pageStack.currentItem === kernelsPage; onTriggered: win.show(2) },
-            Kirigami.Action {
-                text: win.updates && win.updates.length ? "Updates (" + win.updates.length + ")" : "Updates"
-                icon.name: "system-software-update"
-                checkable: true
-                checked: pageStack.currentItem === updatesPage
-                onTriggered: win.show(3)
-            }
-        ]
+    Shortcut { sequences: ["Ctrl+1"]; onActivated: win.show(0) }
+    Shortcut { sequences: ["Ctrl+2"]; onActivated: win.show(1) }
+    Shortcut { sequences: ["Ctrl+3"]; onActivated: win.show(2) }
+    Shortcut { sequences: ["Ctrl+4"]; onActivated: win.show(3) }
+    Shortcut { sequences: [StandardKey.Find]; onActivated: { win.show(0); search.forceActiveFocus() } }
+
+    // Solid fallback: a gentle ember fall-off instead of a flat fill.
+    Rectangle {
+        anchors.fill: parent
+        visible: !look.glass
+        gradient: Gradient {
+            orientation: Gradient.Vertical
+            GradientStop { position: 0.0; color: Tokens.solidWindow }
+            GradientStop { position: 1.0; color: Tokens.solidWindowEnd }
+        }
     }
 
-    // Banners shared by every page: live session note and the last error.
-    component Banners: ColumnLayout {
-        spacing: Kirigami.Units.smallSpacing
-        Kirigami.InlineMessage {
-            Layout.fillWidth: true
-            visible: runner.live
-            type: Kirigami.MessageType.Information
-            text: "You are running the live system. Changes are lost when it restarts; install Kiln to keep them."
-        }
-        Kirigami.InlineMessage {
-            Layout.fillWidth: true
-            visible: win.error !== ""
-            type: Kirigami.MessageType.Error
-            text: win.error
-            showCloseButton: true
-            onVisibleChanged: if (!visible) win.error = ""
-            actions: Kirigami.Action {
-                text: "Show details"
-                icon.name: "documentinfo"
-                visible: win.log !== ""
-                onTriggered: logDialog.open()
+    RowLayout {
+        anchors.fill: parent
+        anchors.margins: Tokens.paneMargin
+        spacing: Tokens.paneMargin
+        // Kirigami pieces (passive notifications, icons) use the Kiln colours too.
+        Kirigami.Theme.inherit: false
+        Kirigami.Theme.colorSet: Kirigami.Theme.Window
+        Kirigami.Theme.textColor: Tokens.text
+        Kirigami.Theme.backgroundColor: Tokens.dialog
+        Kirigami.Theme.highlightColor: Tokens.primary
+        Kirigami.Theme.highlightedTextColor: Tokens.textOnPrimary
+
+        // Sidebar: brand, pages, then the status card at the bottom.
+        ColumnLayout {
+            Layout.preferredWidth: Tokens.sidebarWidth
+            Layout.fillWidth: false
+            Layout.fillHeight: true
+            Layout.topMargin: 8
+            spacing: 4
+
+            RowLayout {
+                Layout.leftMargin: 10
+                Layout.bottomMargin: 18
+                spacing: 10
+                ItemIcon { names: ["kiln"]; label: "Kiln"; size: 28; hue: Tokens.accent }
+                Text { text: "Kiln Hub"; color: Tokens.text; font.weight: Tokens.weightTitle; font.pointSize: Tokens.body * 1.1 }
+            }
+            Repeater {
+                model: [
+                    { text: "Apps", icon: "view-app-grid-symbolic", fallback: "applications-all" },
+                    { text: "Modules", icon: "hexagon-shape-symbolic", fallback: "preferences-plugin" },
+                    { text: "Kernels", icon: "show-gpu-effects-symbolic", fallback: "cpu" },
+                    { text: "Updates", icon: "download-symbolic", fallback: "download" }
+                ]
+                delegate: NavItem {
+                    required property var modelData
+                    required property int index
+                    Layout.fillWidth: true
+                    text: modelData.text
+                    icon.name: look.icon([modelData.icon, modelData.fallback]) || modelData.fallback
+                    checked: win.page === index
+                    badge: index === 3 && win.updates ? win.updates.length : 0
+                    onClicked: win.show(index)
+                }
+            }
+            Item { Layout.fillHeight: true }
+
+            Notice {
+                Layout.fillWidth: true
+                visible: runner.live
+                text: "Live system: changes are lost when it restarts."
+            }
+            // Status: the change in progress, otherwise the update check.
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: status.implicitHeight + 24
+                radius: 16
+                color: Tokens.card
+                ColumnLayout {
+                    id: status
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 6
+                    RowLayout {
+                        spacing: 8
+                        Spinner { visible: win.pending !== "" || win.checking; size: 14 }
+                        Rectangle {
+                            visible: win.pending === "" && !win.checking
+                            implicitWidth: 7; implicitHeight: 7; radius: 3.5
+                            color: win.updates === null ? Tokens.textTertiary : win.updates.length ? Tokens.accent : Tokens.success
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: win.pending !== "" ? win.pendingLabel + "…" : win.updatesSummary()
+                            color: Tokens.textSecondary
+                            font.pointSize: Tokens.secondary
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                    PillButton {
+                        visible: win.pending !== ""
+                        kind: "outlined"
+                        text: "Details"
+                        onClicked: logDialog.open()
+                    }
+                }
             }
         }
+
+        // Content pane.
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            radius: Tokens.radiusPane
+            color: Tokens.pane
+            border.width: 1
+            border.color: Tokens.cardBorder
+
+            StackLayout {
+                anchors.fill: parent
+                anchors.margins: Tokens.pagePadding
+                anchors.bottomMargin: 0
+                currentIndex: win.page
+
+                // Apps
+                Page {
+                    id: appsPage
+                    title: "Apps"
+                    subtitle: "Install or remove in one click."
+                    property string query: ""
+                    property string category: "All"
+                    readonly property var categories: {
+                        const c = ["All"]
+                        for (const a of win.apps) if (c.indexOf(a.category) < 0) c.push(a.category)
+                        return c
+                    }
+                    readonly property var shown: win.apps.filter(a =>
+                        (category === "All" || a.category === category) &&
+                        (query === "" || (a.name + " " + a.description).toLowerCase().indexOf(query.toLowerCase()) >= 0))
+                    // Icon names to try for each app, besides its id and packages.
+                    readonly property var iconNames: ({
+                        "chromium": ["chromium", "chromium-browser", "org.chromium.Chromium"],
+                        "thunderbird": ["org.mozilla.Thunderbird", "thunderbird"],
+                        "qbittorrent": ["org.qbittorrent.qBittorrent", "qbittorrent"],
+                        "tor-browser": ["torbrowser", "org.torproject.torbrowser-launcher"],
+                        "telegram": ["org.telegram.desktop", "telegram"],
+                        "signal": ["signal-desktop", "org.signal.Signal"],
+                        "element": ["element-desktop", "io.element.Element"],
+                        "libreoffice": ["libreoffice-startcenter", "libreoffice-main"],
+                        "keepassxc": ["org.keepassxc.KeePassXC", "keepassxc"],
+                        "kcalc": ["org.kde.kcalc", "accessories-calculator"],
+                        "gimp": ["org.gimp.GIMP", "gimp"],
+                        "krita": ["org.kde.krita", "krita"],
+                        "inkscape": ["org.inkscape.Inkscape", "inkscape"],
+                        "haruna": ["org.kde.haruna", "haruna"],
+                        "elisa": ["org.kde.elisa", "elisa"],
+                        "obs": ["com.obsproject.Studio", "obs"],
+                        "kdenlive": ["org.kde.kdenlive", "kdenlive"],
+                        "vscode": ["visual-studio-code", "com.visualstudio.code", "code"],
+                        "neovim": ["nvim", "neovim"],
+                        "lutris": ["net.lutris.Lutris", "lutris"],
+                        "prismlauncher": ["org.prismlauncher.PrismLauncher", "prismlauncher"],
+                        "kdeconnect": ["kdeconnect", "org.kde.kdeconnect.app"],
+                        "filelight": ["org.kde.filelight", "filelight"]
+                    })
+
+                    SearchBox {
+                        id: search
+                        Layout.fillWidth: true
+                        placeholderText: "Search apps"
+                        onTextChanged: appsPage.query = text
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        spacing: Tokens.gap
+                        Repeater {
+                            model: appsPage.categories
+                            delegate: FilterChip {
+                                required property string modelData
+                                text: modelData
+                                checked: appsPage.category === modelData
+                                onClicked: appsPage.category = modelData
+                            }
+                        }
+                    }
+                    RowList {
+                        model: appsPage.shown
+                        empty: win.apps.length > 0 && appsPage.shown.length === 0
+                        emptyIcon: "edit-find-symbolic"
+                        emptyText: "No apps match “" + appsPage.query + "”"
+                        delegate: ItemRow {
+                            required property var modelData
+                            width: ListView.view.width
+                            iconNames: (appsPage.iconNames[modelData.id] || []).concat([modelData.id], modelData.packages || [])
+                            title: modelData.name
+                            subtitle: modelData.description
+                            StatusPill { visible: modelData.installed; text: "Installed" }
+                            RowAction {
+                                key: "app:" + modelData.id
+                                text: modelData.installed ? "Remove" : "Install"
+                                primary: !modelData.installed
+                                onClicked: win.change("app", modelData.id, ["app", modelData.installed ? "remove" : "install", modelData.id],
+                                                      (modelData.installed ? "Removing " : "Installing ") + modelData.name)
+                            }
+                        }
+                    }
+                }
+
+                // Modules
+                Page {
+                    id: modulesPage
+                    title: "Modules"
+                    subtitle: "Whole features: packages, services and settings. Turning one off removes only what it installed."
+                    readonly property var iconNames: ({
+                        "bluetooth": ["network-bluetooth-symbolic", "preferences-system-bluetooth"],
+                        "development": ["applications-development-symbolic", "applications-development"],
+                        "docker": ["utilities-terminal-symbolic", "utilities-terminal"],
+                        "flatpak": ["package-symbolic", "package-x-generic"],
+                        "gaming": ["applications-games-symbolic", "input-gaming"],
+                        "podman": ["utilities-terminal-symbolic", "utilities-terminal"],
+                        "printing": ["printer-symbolic", "printer"],
+                        "scanning": ["document-scan-symbolic", "scanner"],
+                        "virtualization": ["computer-symbolic", "computer"]
+                    })
+                    RowList {
+                        model: win.modules
+                        delegate: ItemRow {
+                            required property var modelData
+                            width: ListView.view.width
+                            iconTile: true
+                            iconNames: (modulesPage.iconNames[modelData.id] || []).concat(["preferences-plugin"])
+                            title: modelData.name
+                            subtitle: modelData.description
+                            detail: win.moduleDetail(modelData)
+                            StatusPill { visible: modelData.enabled; text: "On" }
+                            RowAction {
+                                key: "module:" + modelData.id
+                                text: modelData.enabled ? "Disable" : "Enable"
+                                primary: !modelData.enabled
+                                // Shows the plan first; nothing changes until it is confirmed.
+                                onClicked: planDialog.ask(modelData)
+                            }
+                        }
+                    }
+                }
+
+                // Kernels
+                Page {
+                    id: kernelsPage
+                    title: "Kernels"
+                    subtitle: "Keep a second kernel installed so there is always something to boot."
+                    readonly property var about: ({
+                        "linux": "The standard Arch Linux kernel.",
+                        "linux-kiln": "Kiln's performance build: compiled with Clang and ThinLTO for x86-64-v3 CPUs (2015 and newer).",
+                        "linux-lts": "Long-term support kernel. Changes slowly; the usual fallback if another kernel breaks.",
+                        "linux-zen": "Tuned for desktop responsiveness by the Zen kernel project.",
+                        "linux-hardened": "Extra security hardening. Some programs and games may not work."
+                    })
+                    readonly property int installedCount: win.kernels.filter(k => k.installed).length
+                    Notice {
+                        Layout.fillWidth: true
+                        visible: win.kernels.length > 0 && kernelsPage.installedCount < 2
+                        kind: "warning"
+                        text: "Only one kernel is installed. Install linux-lts as well, so there is something to boot if an update breaks it."
+                    }
+                    RowList {
+                        model: win.kernels
+                        delegate: ItemRow {
+                            required property var modelData
+                            width: ListView.view.width
+                            iconTile: true
+                            iconNames: ["show-gpu-effects-symbolic", "cpu"]
+                            title: modelData.name
+                            subtitle: kernelsPage.about[modelData.name] || ""
+                            detail: modelData.running ? "In use now. Restart into another kernel to remove it." : ""
+                            StatusPill {
+                                visible: modelData.running || modelData.installed
+                                text: (modelData.running ? "Running" : "Installed") + (modelData.version ? " · " + modelData.version : "")
+                                color: modelData.running ? Tokens.success : Tokens.textTertiary
+                            }
+                            RowAction {
+                                key: "kernel:" + modelData.name
+                                text: modelData.installed ? "Remove" : "Install"
+                                primary: !modelData.installed
+                                allowed: !modelData.running && !(modelData.installed && kernelsPage.installedCount < 2)
+                                onClicked: win.change("kernel", modelData.name, ["kernel", modelData.installed ? "remove" : "install", modelData.name],
+                                                      (modelData.installed ? "Removing " : "Installing ") + modelData.name)
+                            }
+                        }
+                    }
+                }
+
+                // Updates
+                Page {
+                    id: updatesPage
+                    title: "Updates"
+                    subtitle: win.updatesSummary()
+                    actions: [
+                        PillButton {
+                            kind: "outlined"
+                            text: "Check again"
+                            icon.name: "view-refresh"
+                            enabled: !win.checking && !runner.busy
+                            onClicked: win.checkUpdates()
+                        },
+                        PillButton {
+                            kind: "filled"
+                            text: "Update now"
+                            enabled: !runner.busy && win.updates !== null && win.updates.length > 0
+                            onClicked: win.change("update", "system", ["update", "apply"], "Updating the system")
+                        }
+                    ]
+                    RowList {
+                        model: win.checking || win.pending === "update:system" ? [] : (win.updates || [])
+                        empty: win.checking || win.pending === "update:system" || (win.updates !== null && win.updates.length === 0)
+                        busy: win.checking || win.pending === "update:system"
+                        emptyIcon: "checkmark-symbolic"
+                        emptyText: win.pending === "update:system" ? "Updating…" : win.checking ? "Checking for updates…" : "Your system is up to date"
+                        emptyExplanation: win.checking || win.pending !== "" ? "The full upgrade runs as one step, never partially." : "Checked " + Qt.formatTime(win.checkedAt, "hh:mm")
+                        delegate: ItemRow {
+                            required property var modelData
+                            width: ListView.view.width
+                            iconTile: true
+                            iconNames: ["package-symbolic", "package-x-generic"]
+                            title: modelData.name
+                            subtitle: modelData.from + "  →  " + modelData.to
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // A page: title, subtitle, optional actions, the shared banners, then content.
+    component Page: ColumnLayout {
+        id: pg
+        property string title
+        property string subtitle
+        property list<Item> actions
+        spacing: 12
+        Accessible.role: Accessible.Pane
+        Accessible.name: title
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Tokens.gap
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                Text {
+                    text: pg.title
+                    color: Tokens.text
+                    font.pointSize: Tokens.title
+                    font.weight: Tokens.weightTitle
+                    Accessible.role: Accessible.Heading
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: pg.subtitle
+                    color: Tokens.textSecondary
+                    wrapMode: Text.Wrap
+                }
+            }
+            Row {
+                spacing: Tokens.gap
+                Layout.alignment: Qt.AlignVCenter
+                data: pg.actions
+            }
+        }
+        Banners { Layout.fillWidth: true }
+    }
+
+    // The scrolling list of row cards that ends every page, with an empty state.
+    component RowList: ListView {
+        id: rl
+        property bool empty: false
+        property bool busy: false
+        property string emptyIcon: ""
+        property string emptyText: ""
+        property string emptyExplanation: ""
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.topMargin: 6
+        spacing: Tokens.gap
+        clip: true
+        bottomMargin: Tokens.pagePadding
+        boundsBehavior: Flickable.StopAtBounds
+        reuseItems: true
+        T.ScrollBar.vertical: T.ScrollBar {
+            id: sb
+            policy: T.ScrollBar.AsNeeded
+            implicitWidth: 6
+            contentItem: Rectangle {
+                radius: 3
+                color: Tokens.outlineStrong
+                opacity: sb.active ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Tokens.motion } }
+            }
+        }
+        ColumnLayout {
+            visible: rl.empty
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 48, 380)
+            spacing: 10
+            Spinner { visible: rl.busy; size: 28; Layout.alignment: Qt.AlignHCenter }
+            Glyph {
+                visible: !rl.busy && rl.emptyIcon !== ""
+                source: rl.emptyIcon
+                implicitWidth: 40; implicitHeight: 40
+                tint: Tokens.textSecondary
+                Layout.alignment: Qt.AlignHCenter
+            }
+            Text {
+                text: rl.emptyText
+                color: Tokens.text
+                font.pointSize: Tokens.body * 1.15
+                font.weight: Tokens.weightLabel
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            Text {
+                visible: text !== ""
+                text: rl.emptyExplanation
+                color: Tokens.textSecondary
+                font.pointSize: Tokens.secondary
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+        }
+    }
+
+    // The last error, shown on every page.
+    component Banners: Notice {
+        visible: win.error !== ""
+        kind: "error"
+        text: win.error
+        closable: true
+        actionText: win.log !== "" ? "Show details" : ""
+        onAction: logDialog.open()
+        onClosed: win.error = ""
     }
 
     // Action button for a row: spinner while this row is changing.
-    component RowAction: RowLayout {
+    component RowAction: Item {
         id: ra
         property string key
         property string text
         property bool primary: false
         property bool allowed: true
         signal clicked()
-        QQC2.BusyIndicator {
+        implicitWidth: btn.implicitWidth
+        implicitHeight: btn.implicitHeight
+        Spinner {
+            anchors.centerIn: parent
             visible: win.pending === ra.key
-            running: visible
-            Layout.preferredHeight: Kirigami.Units.iconSizes.medium
-            Layout.preferredWidth: Layout.preferredHeight
         }
-        QQC2.Button {
+        PillButton {
+            id: btn
             visible: win.pending !== ra.key
             text: ra.text
-            highlighted: ra.primary
+            kind: ra.primary ? "tonal" : "outlined"
             enabled: !runner.busy && ra.allowed
             onClicked: ra.clicked()
         }
     }
 
-    Kirigami.ScrollablePage {
-        id: appsPage
-        visible: false
-        title: "Apps"
-        property string query: ""
-        property string category: "All"
-        readonly property var categories: {
-            const c = ["All"]
-            for (const a of win.apps) if (c.indexOf(a.category) < 0) c.push(a.category)
-            return c
-        }
-        readonly property var shown: win.apps.filter(a =>
-            (category === "All" || a.category === category) &&
-            (query === "" || (a.name + " " + a.description).toLowerCase().indexOf(query.toLowerCase()) >= 0))
-
-        header: ColumnLayout {
-            spacing: Kirigami.Units.smallSpacing
-            Banners { Layout.fillWidth: true; Layout.margins: Kirigami.Units.smallSpacing }
-            Kirigami.SearchField {
-                Layout.fillWidth: true
-                Layout.leftMargin: Kirigami.Units.largeSpacing
-                Layout.rightMargin: Kirigami.Units.largeSpacing
-                Layout.topMargin: Kirigami.Units.smallSpacing
-                placeholderText: "Search apps"
-                onTextChanged: appsPage.query = text
-            }
-            Flow {
-                Layout.fillWidth: true
-                Layout.margins: Kirigami.Units.largeSpacing
-                Layout.topMargin: Kirigami.Units.smallSpacing
-                spacing: Kirigami.Units.smallSpacing
-                Repeater {
-                    model: appsPage.categories
-                    delegate: Kirigami.Chip {
-                        required property string modelData
-                        text: modelData
-                        checkable: true
-                        closable: false
-                        checked: appsPage.category === modelData
-                        onClicked: appsPage.category = modelData
-                    }
-                }
-            }
-        }
-
-        Kirigami.CardsLayout {
-            maximumColumns: 3
-            Repeater {
-                model: appsPage.shown
-                delegate: Kirigami.AbstractCard {
-                    required property var modelData
-                    contentItem: RowLayout {
-                        spacing: Kirigami.Units.largeSpacing
-                        Kirigami.Icon {
-                            source: modelData.id
-                            fallback: "package-x-generic"
-                            Layout.preferredWidth: Kirigami.Units.iconSizes.large
-                            Layout.preferredHeight: Kirigami.Units.iconSizes.large
-                            Layout.alignment: Qt.AlignTop
-                        }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: Kirigami.Units.smallSpacing
-                            Kirigami.Heading { text: modelData.name; level: 4; Layout.fillWidth: true; elide: Text.ElideRight }
-                            QQC2.Label {
-                                text: modelData.description
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 2
-                                elide: Text.ElideRight
-                                opacity: 0.8
-                                Layout.fillWidth: true
-                            }
-                            RowLayout {
-                                Layout.topMargin: Kirigami.Units.smallSpacing
-                                QQC2.Label {
-                                    visible: modelData.installed
-                                    text: "✓ Installed"
-                                    color: Kirigami.Theme.positiveTextColor
-                                }
-                                Item { Layout.fillWidth: true }
-                                RowAction {
-                                    key: "app:" + modelData.id
-                                    text: modelData.installed ? "Remove" : "Install"
-                                    primary: !modelData.installed
-                                    onClicked: win.change("app", modelData.id, ["app", modelData.installed ? "remove" : "install", modelData.id],
-                                                          (modelData.installed ? "Removing " : "Installing ") + modelData.name)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Kirigami.PlaceholderMessage {
-            parent: appsPage
-            anchors.centerIn: parent
-            width: parent.width - Kirigami.Units.gridUnit * 4
-            visible: win.apps.length > 0 && appsPage.shown.length === 0
-            icon.name: "edit-find"
-            text: "No apps match “" + appsPage.query + "”"
+    // Right-aligned dialog buttons with the dialog's padding.
+    component DialogButtons: Item {
+        default property alias buttons: row.data
+        implicitHeight: row.implicitHeight + 32
+        Row {
+            id: row
+            anchors.right: parent.right
+            anchors.rightMargin: 24
+            anchors.top: parent.top
+            anchors.topMargin: 8
+            spacing: Tokens.gap
         }
     }
 
-    Kirigami.ScrollablePage {
-        id: modulesPage
-        visible: false
-        title: "Modules"
-        header: ColumnLayout {
-            Banners { Layout.fillWidth: true; Layout.margins: Kirigami.Units.smallSpacing }
-            QQC2.Label {
-                Layout.fillWidth: true
-                Layout.margins: Kirigami.Units.largeSpacing
-                wrapMode: Text.Wrap
-                opacity: 0.8
-                text: "A module adds a whole feature: its packages, services and settings. Turning one off removes only what it installed."
-            }
+    // Glass dialog frame shared by the plan and details dialogs.
+    component GlassDialog: T.Dialog {
+        id: gd
+        parent: T.Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        padding: 24
+        topPadding: 8
+        width: Math.min(win.width - 48, 460)
+        implicitHeight: Math.min(win.height - 48, implicitHeaderHeight + implicitContentHeight + implicitFooterHeight + topPadding + bottomPadding)
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Tokens.motion } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Tokens.motion } }
+        T.Overlay.modal: Rectangle { color: Tokens.scrim }
+        background: Rectangle {
+            radius: Tokens.radiusDialog
+            color: Tokens.dialog
+            border.width: 1
+            border.color: Tokens.windowBorder
         }
-        ListView {
-            model: win.modules
-            delegate: QQC2.ItemDelegate {
-                id: mod
-                required property var modelData
-                width: ListView.view.width
-                hoverEnabled: false
-                down: false
-                contentItem: RowLayout {
-                    spacing: Kirigami.Units.largeSpacing
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 0
-                        Kirigami.Heading { text: mod.modelData.name; level: 4 }
-                        QQC2.Label { text: mod.modelData.description; wrapMode: Text.Wrap; opacity: 0.8; Layout.fillWidth: true }
-                    }
-                    QQC2.BusyIndicator {
-                        visible: win.pending === "module:" + mod.modelData.id
-                        running: visible
-                        Layout.preferredHeight: Kirigami.Units.iconSizes.medium
-                        Layout.preferredWidth: Layout.preferredHeight
-                    }
-                    QQC2.Switch {
-                        visible: win.pending !== "module:" + mod.modelData.id
-                        checked: mod.modelData.enabled
-                        enabled: !runner.busy
-                        // Ask for a plan first; the switch only moves once the change succeeds.
-                        onToggled: {
-                            checked = Qt.binding(() => mod.modelData.enabled)
-                            planDialog.ask(mod.modelData)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Kirigami.ScrollablePage {
-        id: kernelsPage
-        visible: false
-        title: "Kernels"
-        readonly property var about: ({
-            "linux": "The standard Arch Linux kernel.",
-            "linux-kiln": "Kiln's performance build: compiled with Clang and ThinLTO for x86-64-v3 CPUs (2015 and newer).",
-            "linux-lts": "Long-term support kernel. Changes slowly; the usual fallback if another kernel breaks.",
-            "linux-zen": "Tuned for desktop responsiveness by the Zen kernel project.",
-            "linux-hardened": "Extra security hardening. Some programs and games may not work."
-        })
-        readonly property int installedCount: win.kernels.filter(k => k.installed).length
-        header: ColumnLayout {
-            Banners { Layout.fillWidth: true; Layout.margins: Kirigami.Units.smallSpacing }
-            Kirigami.InlineMessage {
-                Layout.fillWidth: true
-                Layout.margins: Kirigami.Units.smallSpacing
-                visible: win.kernels.length > 0 && kernelsPage.installedCount < 2
-                type: Kirigami.MessageType.Warning
-                text: "Only one kernel is installed. Install linux-lts as well, so there is something to boot if an update breaks it."
-            }
-        }
-        ColumnLayout {
-            spacing: Kirigami.Units.largeSpacing
-            Repeater {
-                model: win.kernels
-                delegate: Kirigami.AbstractCard {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    contentItem: RowLayout {
-                        spacing: Kirigami.Units.largeSpacing
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: Kirigami.Units.smallSpacing
-                            RowLayout {
-                                Kirigami.Heading { text: modelData.name; level: 4 }
-                                QQC2.Label {
-                                    visible: modelData.running || modelData.installed
-                                    text: modelData.running ? "Running · " + modelData.version : "Installed · " + modelData.version
-                                    color: modelData.running ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.disabledTextColor
-                                }
-                            }
-                            QQC2.Label {
-                                text: kernelsPage.about[modelData.name] || ""
-                                wrapMode: Text.Wrap
-                                opacity: 0.8
-                                Layout.fillWidth: true
-                            }
-                            QQC2.Label {
-                                visible: modelData.running
-                                text: "In use now. Restart into another kernel to remove it."
-                                font: Kirigami.Theme.smallFont
-                                opacity: 0.7
-                            }
-                        }
-                        RowAction {
-                            key: "kernel:" + modelData.name
-                            text: modelData.installed ? "Remove" : "Install"
-                            primary: !modelData.installed
-                            allowed: !modelData.running && !(modelData.installed && kernelsPage.installedCount < 2)
-                            onClicked: win.change("kernel", modelData.name, ["kernel", modelData.installed ? "remove" : "install", modelData.name],
-                                                  (modelData.installed ? "Removing " : "Installing ") + modelData.name)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Kirigami.ScrollablePage {
-        id: updatesPage
-        visible: false
-        title: "Updates"
-        actions: [
-            Kirigami.Action {
-                text: "Check again"
-                icon.name: "view-refresh"
-                enabled: !win.checking && !runner.busy
-                onTriggered: win.checkUpdates()
-            },
-            Kirigami.Action {
-                text: "Update now"
-                icon.name: "system-software-update"
-                enabled: !runner.busy && win.updates !== null && win.updates.length > 0
-                onTriggered: win.change("update", "system", ["update", "apply"], "Updating the system")
-            }
-        ]
-        header: ColumnLayout {
-            Banners { Layout.fillWidth: true; Layout.margins: Kirigami.Units.smallSpacing }
-            QQC2.Label {
-                Layout.margins: Kirigami.Units.largeSpacing
-                visible: win.updates !== null && win.updates.length > 0
-                text: win.updates ? win.updates.length + (win.updates.length === 1 ? " update" : " updates") + " available · checked " + Qt.formatTime(win.checkedAt) : ""
-                opacity: 0.8
-            }
-        }
-        ListView {
-            model: win.updates || []
-            delegate: QQC2.ItemDelegate {
-                required property var modelData
-                width: ListView.view.width
-                hoverEnabled: false
-                down: false
-                contentItem: RowLayout {
-                    QQC2.Label { text: modelData.name; Layout.fillWidth: true; elide: Text.ElideRight }
-                    QQC2.Label { text: modelData.from; opacity: 0.6; font.family: "monospace" }
-                    QQC2.Label { text: "→"; opacity: 0.6 }
-                    QQC2.Label { text: modelData.to; font.family: "monospace" }
-                }
-            }
-            Kirigami.PlaceholderMessage {
-                anchors.centerIn: parent
-                width: parent.width - Kirigami.Units.gridUnit * 4
-                visible: win.checking || win.pending === "update:system" || (win.updates !== null && win.updates.length === 0)
-                icon.name: win.updates !== null && !win.checking && win.pending === "" ? "checkmark" : "system-software-update"
-                text: win.pending === "update:system" ? "Updating…" : win.checking ? "Checking for updates…" : "Your system is up to date"
-                explanation: win.checking || win.pending !== "" ? "" : "Checked " + Qt.formatTime(win.checkedAt)
-                QQC2.BusyIndicator {
-                    Layout.alignment: Qt.AlignHCenter
-                    visible: win.checking || win.pending === "update:system"
-                    running: visible
-                }
-            }
+        header: Text {
+            text: gd.title
+            color: Tokens.text
+            font.pointSize: Tokens.dialogTitle
+            font.weight: Tokens.weightTitle
+            wrapMode: Text.Wrap
+            leftPadding: 24
+            rightPadding: 24
+            topPadding: 24
+            bottomPadding: 8
+            Accessible.role: Accessible.Heading
         }
     }
 
     // Shows what enabling or disabling a module will do, from kilnctl --dry-run,
     // before anything asks for a password.
-    Kirigami.PromptDialog {
+    GlassDialog {
         id: planDialog
         objectName: "planDialog"
-        preferredWidth: Kirigami.Units.gridUnit * 26
         property var target: null
         property bool enabling: true
         property var plan: null
         property string problem: ""
         title: target ? (enabling ? "Turn on " : "Turn off ") + target.name + "?" : ""
-        standardButtons: Kirigami.Dialog.NoButton
-        customFooterActions: [
-            Kirigami.Action {
-                text: planDialog.enabling ? "Turn on" : "Turn off"
-                icon.name: planDialog.enabling ? "dialog-ok-apply" : "edit-delete"
-                enabled: planDialog.plan !== null && planDialog.problem === ""
-                onTriggered: {
-                    const m = planDialog.target
-                    planDialog.close()
-                    win.change("module", m.id, ["module", planDialog.enabling ? "enable" : "disable", m.id],
-                               (planDialog.enabling ? "Turning on " : "Turning off ") + m.name)
-                }
-            },
-            Kirigami.Action { text: "Cancel"; icon.name: "dialog-cancel"; onTriggered: planDialog.close() }
-        ]
         function ask(m) {
             target = m
             enabling = !m.enabled
@@ -471,65 +681,108 @@ Kirigami.ApplicationWindow {
             try { plan = JSON.parse(out) } catch (e) { problem = "Could not read kilnctl output: " + e }
         }
         function list(a) { return a && a.length ? a.join(", ") : "" }
+        onOpened: cancelButton.forceActiveFocus()
 
-        ColumnLayout {
-            spacing: Kirigami.Units.largeSpacing
-            QQC2.BusyIndicator { visible: planDialog.plan === null && planDialog.problem === ""; running: visible; Layout.alignment: Qt.AlignHCenter }
-            QQC2.Label { visible: planDialog.problem !== ""; text: planDialog.problem; color: Kirigami.Theme.negativeTextColor; wrapMode: Text.Wrap; Layout.fillWidth: true }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Spinner { visible: planDialog.plan === null && planDialog.problem === ""; size: 28; Layout.alignment: Qt.AlignHCenter }
+            Notice { visible: planDialog.problem !== ""; kind: "error"; text: planDialog.problem; Layout.fillWidth: true }
             Repeater {
                 model: {
                     const p = planDialog.plan
                     if (!p) return []
                     const rows = []
                     if (planDialog.enabling) {
-                        if (p.modules && p.modules.length > 1) rows.push(["Also turns on", planDialog.list(p.modules.filter(x => x !== planDialog.target.id))])
-                        rows.push(["Installs", p.install && p.install.length ? planDialog.list(p.install) + " (" + win.bytes(p.installed_size_bytes) + ")" : "Nothing new"])
-                        if (p.present && p.present.length) rows.push(["Already installed", planDialog.list(p.present)])
+                        if (p.modules && p.modules.length > 1) rows.push(["Also turns on", planDialog.list(p.modules.filter(x => x !== planDialog.target.id)), ""])
+                        rows.push(["Installs", p.install && p.install.length ? planDialog.list(p.install) : "Nothing new",
+                                   p.install && p.install.length ? win.bytes(p.installed_size_bytes) : ""])
+                        if (p.present && p.present.length) rows.push(["Already installed", planDialog.list(p.present), ""])
                     } else {
-                        rows.push(["Removes", p.remove && p.remove.length ? planDialog.list(p.remove) : "Nothing"])
-                        if (p.keep && p.keep.length) rows.push(["Keeps (still needed)", planDialog.list(p.keep)])
+                        rows.push(["Removes", p.remove && p.remove.length ? planDialog.list(p.remove) : "Nothing", ""])
+                        if (p.keep && p.keep.length) rows.push(["Keeps (still needed)", planDialog.list(p.keep), ""])
                     }
-                    if (p.services && p.services.length) rows.push([planDialog.enabling ? "Starts services" : "Stops services", planDialog.list(p.services)])
+                    if (p.services && p.services.length) rows.push([planDialog.enabling ? "Starts services" : "Stops services", planDialog.list(p.services), ""])
                     return rows
                 }
-                delegate: ColumnLayout {
+                delegate: Rectangle {
                     required property var modelData
-                    spacing: 0
                     Layout.fillWidth: true
-                    QQC2.Label { text: modelData[0]; font.bold: true }
-                    QQC2.Label { text: modelData[1]; wrapMode: Text.Wrap; Layout.fillWidth: true; opacity: 0.85 }
+                    implicitHeight: sec.implicitHeight + 24
+                    radius: 16
+                    color: Tokens.card
+                    border.width: 1
+                    border.color: Tokens.cardBorder
+                    RowLayout {
+                        id: sec
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 16
+                        spacing: 12
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text { text: modelData[0]; color: Tokens.textSecondary; font.pointSize: Tokens.secondary }
+                            Text { text: modelData[1]; color: Tokens.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                        }
+                        Text {
+                            visible: text !== ""
+                            text: modelData[2]
+                            color: Tokens.primary
+                            font.weight: Tokens.weightLabel
+                        }
+                    }
                 }
             }
-            QQC2.Label {
+            Text {
                 visible: planDialog.plan !== null
                 text: "You will be asked for your password."
-                font: Kirigami.Theme.smallFont
-                opacity: 0.7
+                color: Tokens.textTertiary
+                font.pointSize: Tokens.secondary
+                Layout.topMargin: 4
+            }
+        }
+        footer: DialogButtons {
+            PillButton {
+                id: cancelButton
+                kind: "outlined"
+                text: "Cancel"
+                onClicked: planDialog.close()
+            }
+            PillButton {
+                kind: "filled"
+                text: planDialog.enabling ? "Turn on" : "Turn off"
+                enabled: planDialog.plan !== null && planDialog.problem === ""
+                onClicked: {
+                    const m = planDialog.target
+                    planDialog.close()
+                    win.change("module", m.id, ["module", planDialog.enabling ? "enable" : "disable", m.id],
+                               (planDialog.enabling ? "Turning on " : "Turning off ") + m.name)
+                }
             }
         }
     }
 
-    Kirigami.Dialog {
+    // Live output of the change in progress.
+    GlassDialog {
         id: logDialog
         title: "Details"
-        preferredWidth: Kirigami.Units.gridUnit * 36
-        preferredHeight: Kirigami.Units.gridUnit * 22
-        standardButtons: Kirigami.Dialog.Close
-        QQC2.TextArea {
-            readOnly: true
-            text: win.log
-            font.family: "monospace"
-            wrapMode: TextEdit.Wrap
+        width: Math.min(win.width - 48, 640)
+        height: Math.min(win.height - 48, 440)
+        contentItem: QQC2.ScrollView {
+            T.TextArea {
+                readOnly: true
+                text: win.log || "No output yet."
+                color: Tokens.textSecondary
+                font.family: "monospace"     // command output, not a label
+                font.pointSize: Tokens.secondary
+                wrapMode: TextEdit.Wrap
+                selectByMouse: true
+                selectionColor: Tokens.primaryContainerHover
+            }
         }
-    }
-
-    // While a change runs: what is happening, with the live output one click away.
-    footer: QQC2.ToolBar {
-        visible: win.pending !== ""
-        contentItem: RowLayout {
-            QQC2.BusyIndicator { running: parent.visible; Layout.preferredHeight: Kirigami.Units.iconSizes.smallMedium; Layout.preferredWidth: Layout.preferredHeight }
-            QQC2.Label { text: win.pendingLabel + "…"; Layout.fillWidth: true; elide: Text.ElideRight }
-            QQC2.Button { text: "Details"; flat: true; onClicked: logDialog.open() }
+        footer: DialogButtons {
+            PillButton { kind: "tonal"; text: "Close"; onClicked: logDialog.close() }
         }
     }
 }

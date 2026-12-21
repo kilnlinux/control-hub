@@ -4,7 +4,7 @@
 
 **Apps, modules, kernels and updates for [Kiln Linux](https://github.com/kilnlinux/Kiln-Linux), in one place.**
 
-A small Qt 6 / Kirigami app that looks and behaves like the rest of KDE Plasma.
+A small Qt 6 / Kirigami app in the Kiln look: glass, minimal, Material 3.
 It never runs as root and never edits the system itself: every action goes
 through `kilnctl`, Kiln's command-line tool, so the app and the terminal always
 agree.
@@ -31,18 +31,19 @@ the packages it installs and their size, packages already present, packages it
 keeps because something else needs them, and services it starts or stops.
 Nothing happens until you confirm.
 
-<img src="docs/module-plan.png" width="640" alt="Dialog titled 'Turn on Gaming?' listing packages to install with size, packages already installed, and a Turn on button">
+<img src="docs/module-plan.png" width="640" alt="Dialog titled 'Turn on Virtualization?' listing the package it installs with its size, packages already installed, the service it starts, and Cancel and Turn on buttons">
 
 <details>
 <summary>More screenshots</summary>
 
 <img src="docs/kernels.png" width="640" alt="Kernels page with descriptions of linux, linux-lts, linux-zen and linux-hardened and a warning that only one kernel is installed">
-<img src="docs/updates.png" width="640" alt="Updates page listing three packages with old and new versions, and Check again and Update now actions">
+<img src="docs/updates.png" width="640" alt="Updates page listing two packages with old and new versions, and Check again and Update now buttons">
 
 </details>
 
-These screenshots were rendered off-screen with sample data and Qt's default
-style. On Kiln they use Plasma's Breeze style, icons and Kiln's Mars colours.
+These screenshots were rendered off-screen with real `kilnctl --json` output.
+The Apps screenshot shows the glass window over a blurred Kiln wallpaper; the
+others show the solid window used when the compositor cannot blur.
 
 ## How it works
 
@@ -65,6 +66,9 @@ kilnctl (validates every argument, plans, runs pacman/systemctl)
 
 - Qt 6.5 or newer (`qt6-base`, `qt6-declarative`)
 - Kirigami 6 (`kirigami`) and, for the native Plasma look, `qqc2-desktop-style`
+- Optional: KDE Frameworks WindowSystem 6 (`kwindowsystem`) at build time, for
+  the blurred glass window on KWin. Without it, or without a compositor that
+  blurs, the window is solid.
 - `polkit` for `pkexec`
 - `kilnctl` at `/usr/bin/kilnctl`, from the
   [Kiln Linux](https://github.com/kilnlinux/Kiln-Linux) repository, along with
@@ -88,7 +92,10 @@ uses it.
 ## Layout
 
 ```
-hub/Main.qml     the whole interface (Kirigami)
+hub/Main.qml     the pages, the sidebar and the dialogs
+hub/Tokens.qml   every colour, radius and size (the Kiln look, one place)
+hub/*.qml        buttons, chips, rows and other small controls
+hub/look.*       KWin blur behind the window, icon theme lookups
 hub/main.cpp     starts the app, handles --tab
 common/runner.*  runs kilnctl, streams its output, uses pkexec for changes
 data/            desktop entry
