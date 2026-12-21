@@ -1,4 +1,5 @@
-// Kiln look: glass, minimal, Material 3 (dark scheme from the ember seed).
+// Kiln look: glass, minimal, Material 3 (dark scheme from the Kiln logo orange #f94c01,
+// tones from Kiln-Linux scripts/palette.py).
 // Every colour, radius and size Kiln Hub draws with lives here, so the distro
 // theme (Plasma colours, login screen, Kiln Welcome) can match one list.
 pragma Singleton
@@ -28,16 +29,16 @@ QtObject {
     readonly property color textTertiary: "#cdb0a4"
 
     // Tonal palette.
-    readonly property color primary: "#ffb08a"
-    readonly property color textOnPrimary: "#3d1407"
+    readonly property color primary: "#ffb599"         // tone 80
+    readonly property color textOnPrimary: "#5a1b00"         // tone 20
     readonly property color primaryContainer: Qt.rgba(1, 160 / 255, 120 / 255, 0.24)
     readonly property color primaryContainerHover: Qt.rgba(1, 160 / 255, 120 / 255, 0.32)
     readonly property color textOnPrimaryContainer: "#fff3ec"
     readonly property color navSelected: Qt.rgba(1, 160 / 255, 120 / 255, 0.22)
     readonly property color textOnNav: "#ffe2d4"
     readonly property color hover: Qt.rgba(1, 235 / 255, 225 / 255, 0.06)
-    readonly property color accent: "#ff8a5a"         // count badge
-    readonly property color textOnAccent: "#3a1206"
+    readonly property color accent: "#fe8c60"         // count badge, tone 70
+    readonly property color textOnAccent: "#321200"         // tone 10
     readonly property color outline: Qt.rgba(1, 210 / 255, 190 / 255, 0.22)
     readonly property color outlineStrong: Qt.rgba(1, 210 / 255, 190 / 255, 0.32)
     readonly property color focus: primary            // keyboard focus ring
