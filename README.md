@@ -6,7 +6,7 @@
 
 A small Qt 6 / Kirigami app that looks and behaves like the rest of KDE Plasma.
 It never runs as root and never edits the system itself: every action goes
-through `distroctl`, Kiln's command-line tool, so the app and the terminal always
+through `kilnctl`, Kiln's command-line tool, so the app and the terminal always
 agree.
 
 [MIT](LICENSE) · Qt 6 · QML · Kirigami · pre-alpha
@@ -26,7 +26,7 @@ agree.
 
 ### See the change before you make it
 
-Turning a module on or off opens a plan built from `distroctl --dry-run`:
+Turning a module on or off opens a plan built from `kilnctl --dry-run`:
 the packages it installs and their size, packages already present, packages it
 keeps because something else needs them, and services it starts or stops.
 Nothing happens until you confirm.
@@ -48,15 +48,15 @@ style. On Kiln they use Plasma's Breeze style, icons and Kiln's Mars colours.
 
 ```
 Kiln Hub (QML, runs as you)
-   │ reads:   distroctl --json module list | app list | kernel list | update check
-   │ changes: pkexec distroctl --yes module enable gaming …
+   │ reads:   kilnctl --json module list | app list | kernel list | update check
+   │ changes: pkexec kilnctl --yes module enable gaming …
    ▼
-distroctl (validates every argument, plans, runs pacman/systemctl)
+kilnctl (validates every argument, plans, runs pacman/systemctl)
 ```
 
 - **Reads** run unprivileged and return JSON.
 - **Changes** go through `pkexec`, which asks for your password. Kiln's polkit
-  policy only allows `/usr/bin/distroctl`, and `distroctl` refuses anything it
+  policy only allows `/usr/bin/kilnctl`, and `kilnctl` refuses anything it
   would also refuse on the command line. The GUI cannot ask root to do anything
   more than the CLI could.
 - While a change runs, its live output is one click away under **Details**.
@@ -66,11 +66,11 @@ distroctl (validates every argument, plans, runs pacman/systemctl)
 - Qt 6.5 or newer (`qt6-base`, `qt6-declarative`)
 - Kirigami 6 (`kirigami`) and, for the native Plasma look, `qqc2-desktop-style`
 - `polkit` for `pkexec`
-- `distroctl` at `/usr/bin/distroctl`, from the
+- `kilnctl` at `/usr/bin/kilnctl`, from the
   [Kiln Linux](https://github.com/kilnlinux/Kiln-Linux) repository, along with
   its module and app definitions in `/usr/share/kiln/`
 
-Kiln Hub is built for Kiln Linux. Without `distroctl` it starts, shows an
+Kiln Hub is built for Kiln Linux. Without `kilnctl` it starts, shows an
 error banner and has nothing to list.
 
 ## Build
@@ -90,7 +90,7 @@ uses it.
 ```
 hub/Main.qml     the whole interface (Kirigami)
 hub/main.cpp     starts the app, handles --tab
-common/runner.*  runs distroctl, streams its output, uses pkexec for changes
+common/runner.*  runs kilnctl, streams its output, uses pkexec for changes
 data/            desktop entry
 docs/            screenshots
 ```
