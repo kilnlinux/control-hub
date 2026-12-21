@@ -2,6 +2,7 @@
 // The Kiln look (glass, minimal, Material 3); every colour and size comes
 // from Tokens.qml. Kirigami supplies icons, units and the window.
 import QtQuick
+import QtCore as Core
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import QtQuick.Templates as T
@@ -183,18 +184,57 @@ Kirigami.AbstractApplicationWindow {
 
         // Sidebar: brand, pages, then the status card at the bottom.
         ColumnLayout {
-            Layout.preferredWidth: Tokens.sidebarWidth
-            Layout.fillWidth: false
+            id: sidebar
+            Core.Settings {
+                id: preferences
+                location: Core.StandardPaths.writableLocation(Core.StandardPaths.AppConfigLocation) + "/sidebar.ini"
+                property bool collapsed: false
+            }
+            property real extent: preferences.collapsed ? Tokens.navHeight + Tokens.gap : Tokens.sidebarWidth
+            Behavior on extent {
+                NumberAnimation { duration: Tokens.motion; easing.type: Easing.InOutQuad }
+            }
+            readonly property bool compact: extent < Tokens.sidebarWidth
+            Layout.minimumWidth: extent
+            Layout.maximumWidth: extent
+            Layout.preferredWidth: extent
             Layout.fillHeight: true
             Layout.topMargin: 8
             spacing: 4
 
-            RowLayout {
-                Layout.leftMargin: 10
-                Layout.bottomMargin: 18
-                spacing: 10
-                ItemIcon { names: ["kiln"]; label: "Kiln"; size: 28; hue: Tokens.accent }
-                Text { text: "Kiln Hub"; color: Tokens.text; font.weight: Tokens.weightTitle; font.pointSize: Tokens.body * 1.1 }
+            Item {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Tokens.navHeight
+                Layout.bottomMargin: 12
+                Row {
+                    visible: !sidebar.compact
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Tokens.gap
+                    ItemIcon { names: ["kiln"]; label: "Kiln"; size: 28; hue: Tokens.accent }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Tokens.sidebarWidth - Tokens.navHeight - 56
+                        elide: Text.ElideRight
+                        text: "Kiln Hub"
+                        color: Tokens.text
+                        font.weight: Tokens.weightTitle
+                        font.pointSize: Tokens.body * 1.1
+                    }
+                }
+                NavItem {
+                    objectName: "sidebarToggle"
+                    width: Tokens.navHeight
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: parent.right
+                    anchors.rightMargin: sidebar.compact ? (parent.width - width) / 2 : 0
+                    compact: true
+                    Accessible.role: Accessible.Button
+                    text: preferences.collapsed ? "Expand sidebar" : "Collapse sidebar"
+                    icon.name: look.icon([preferences.collapsed ? "sidebar-expand-left-symbolic" : "sidebar-collapse-left-symbolic", "application-menu"])
+                    onClicked: preferences.collapsed = !preferences.collapsed
+                }
             }
             Repeater {
                 model: [
@@ -205,6 +245,7 @@ Kirigami.AbstractApplicationWindow {
                     { text: "Settings", icon: "settings-configure-symbolic", fallback: "configure" }
                 ]
                 delegate: NavItem {
+                    compact: sidebar.compact
                     required property var modelData
                     required property int index
                     Layout.fillWidth: true
@@ -217,14 +258,24 @@ Kirigami.AbstractApplicationWindow {
             }
             Item { Layout.fillHeight: true }
 
+            NavItem {
+                Layout.fillWidth: true
+                compact: true
+                visible: sidebar.compact && win.pending !== ""
+                text: win.pendingLabel + " — Details"
+                icon.name: "view-list-details"
+                Accessible.role: Accessible.Button
+                onClicked: logDialog.open()
+            }
             Notice {
                 Layout.fillWidth: true
-                visible: runner.live
+                visible: runner.live && !sidebar.compact
                 text: "Live system: changes are lost when it restarts."
             }
             // Status: the change in progress, otherwise the update check.
             Rectangle {
                 Layout.fillWidth: true
+                visible: !sidebar.compact
                 implicitHeight: status.implicitHeight + 24
                 radius: 16
                 color: Tokens.card
