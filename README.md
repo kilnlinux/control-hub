@@ -21,7 +21,7 @@ agree.
 |---|---|
 | **Apps** | A curated list of apps with search and category filters. Install or remove with one click; the card shows a spinner while it works. |
 | **Modules** | Whole features such as Gaming, Printing or Virtualization, as switches. Flipping one first shows exactly what will change, then asks for your password. |
-| **Kernels** | What each kernel is for, which one is running, and a warning when you have no fallback. It will not let you remove the kernel you are running or your last one. |
+| **Kernels** | What each kernel is for, which one is running, and a warning when you have no fallback. It will not let you remove the kernel you are running or your last one. Also here: a power profile switch (Power Saver, Balanced, Performance) and what is active now: kernel, compressed swap, CPU scheduler and low-memory guard. |
 | **Updates** | Checks when the app opens. Lists every package with its old and new version, and runs a full system upgrade (never a partial one). |
 
 ### See the change before you make it
@@ -50,6 +50,8 @@ others show the solid window used when the compositor cannot blur.
 ```
 Kiln Hub (QML, runs as you)
    │ reads:   kilnctl --json module list | app list | kernel list | update check
+   │          kilnctl --json profile list | performance
+   │ profile: kilnctl profile set balanced … (no password needed)
    │ changes: pkexec kilnctl --yes module enable gaming …
    ▼
 kilnctl (validates every argument, plans, runs pacman/systemctl)

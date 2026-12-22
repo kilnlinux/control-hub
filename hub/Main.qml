@@ -21,6 +21,10 @@ Kirigami.AbstractApplicationWindow {
     property var modules: []
     property var apps: []
     property var kernels: []
+    property var profiles: []           // power profiles; empty if the daemon is missing
+    property bool profilesLoaded: false
+    property bool switchingProfile: false
+    property var performance: null      // kernel, zram, scheduler, oomd
     property var updates: null          // null: not checked yet
     property bool checking: false
     property date checkedAt
@@ -38,6 +42,10 @@ Kirigami.AbstractApplicationWindow {
         if (what === "modules" || what === "all") runner.query("modules", ["module", "list"])
         if (what === "apps" || what === "all") runner.query("apps", ["app", "list"])
         if (what === "kernels" || what === "all") runner.query("kernels", ["kernel", "list"])
+        if (what === "performance" || what === "all") {
+            runner.query("profiles", ["profile", "list"])
+            runner.query("performance", ["performance"])
+        }
     }
     function checkUpdates() {
         checking = true
@@ -51,7 +59,17 @@ Kirigami.AbstractApplicationWindow {
         pendingLabel = label
         runner.change(kind, args)
     }
-    function show(i) { page = i }
+    function show(i) {
+        page = i
+        if (i === 2) refresh("performance")
+    }
+    // No password: power-profiles-daemon lets the logged-in user switch.
+    function setProfile(id) {
+        switchingProfile = true
+        runner.query("setprofile", ["profile", "set", id])
+    }
+    // Plasma's battery applet switches the same profiles.
+    onActiveChanged: if (active && page === 2) refresh("performance")
     function bytes(n) {
         return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB"
     }
@@ -124,6 +142,20 @@ Kirigami.AbstractApplicationWindow {
             if (tag.startsWith("setting:")) { settings.result(tag.slice(8), code, out, err); return }
             if (tag === "plan") { planDialog.load(code, out, err); return }
             if (tag.startsWith("show:") || tag.startsWith("size:")) { win.storeModuleInfo(tag, code, out); return }
+            if (tag === "setprofile") {
+                win.switchingProfile = false
+                if (code !== 0) win.error = err.trim() || "Could not switch the power profile."
+                win.refresh("performance")
+                return
+            }
+            // Missing status is shown in the card, not as an error on every page.
+            if (tag === "profiles" || tag === "performance") {
+                let v = null
+                try { if (code === 0) v = JSON.parse(out) } catch (e) {}
+                if (tag === "performance") win.performance = v
+                else { win.profiles = v || []; win.profilesLoaded = true }
+                return
+            }
             if (["modules", "apps", "kernels", "updates"].indexOf(tag) >= 0) {
                 if (tag === "updates") { win.checking = false; win.checkedAt = new Date() }
                 if (code !== 0) { win.error = err.trim() || ("kilnctl exited with " + code); return }
@@ -442,6 +474,21 @@ Kirigami.AbstractApplicationWindow {
                     }
                     RowList {
                         model: win.kernels
+                        // Scrolls with the list, so small windows still show the kernels.
+                        header: Item {
+                            width: ListView.view.width
+                            height: perf.implicitHeight + Tokens.gap
+                            PerformanceCard {
+                                id: perf
+                                width: parent.width
+                                height: implicitHeight
+                                profiles: win.profiles
+                                profilesLoaded: win.profilesLoaded
+                                status: win.performance
+                                switching: win.switchingProfile
+                                onChoose: id => win.setProfile(id)
+                            }
+                        }
                         delegate: ItemRow {
                             required property var modelData
                             width: ListView.view.width
