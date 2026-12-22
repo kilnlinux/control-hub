@@ -387,6 +387,10 @@ Kirigami.AbstractApplicationWindow {
                             delegate: FilterChip {
                                 required property string modelData
                                 text: modelData
+                                checkable: false
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.checkable: true
+                                Accessible.checked: checked
                                 checked: appsPage.category === modelData
                                 onClicked: appsPage.category = modelData
                             }
