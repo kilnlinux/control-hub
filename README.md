@@ -4,12 +4,12 @@
 
 **Apps, modules, kernels and updates for [Kiln Linux](https://github.com/kilnlinux/Kiln-Linux), in one place.**
 
-A small Qt 6 / Kirigami app that looks and behaves like the rest of KDE Plasma.
+A small Qt 6 / QML app in Kiln's own Mars look, the same on every desktop.
 It never runs as root and never edits the system itself: every action goes
 through `kilnctl`, Kiln's command-line tool, so the app and the terminal always
 agree.
 
-[MIT](LICENSE) · Qt 6 · QML · Kirigami · pre-alpha
+[MIT](LICENSE) · Qt 6 · QML · pre-alpha
 
 <img src="docs/apps.png" width="760" alt="Kiln Hub's Apps page: a sidebar with Apps, Modules, Kernels and Updates, a search box, category filters and app cards with Install buttons">
 
@@ -36,13 +36,13 @@ Nothing happens until you confirm.
 <details>
 <summary>More screenshots</summary>
 
-<img src="docs/kernels.png" width="640" alt="Kernels page with descriptions of linux, linux-lts, linux-zen and linux-hardened and a warning that only one kernel is installed">
+<img src="docs/kernels.png" width="640" alt="Kernels page with descriptions of linux-kiln (running), linux, linux-lts and linux-zen and a warning that only one kernel is installed">
 <img src="docs/updates.png" width="640" alt="Updates page listing three packages with old and new versions, and Check again and Update now actions">
 
 </details>
 
-These screenshots were rendered off-screen with sample data and Qt's default
-style. On Kiln they use Plasma's Breeze style, icons and Kiln's Mars colours.
+These screenshots were rendered off-screen with sample data. On Kiln, app
+cards show the icon theme's app icons instead of letter tiles.
 
 ## How it works
 
@@ -64,7 +64,6 @@ kilnctl (validates every argument, plans, runs pacman/systemctl)
 ## Requirements
 
 - Qt 6.5 or newer (`qt6-base`, `qt6-declarative`)
-- Kirigami 6 (`kirigami`) and, for the native Plasma look, `qqc2-desktop-style`
 - `polkit` for `pkexec`
 - `kilnctl` at `/usr/bin/kilnctl`, from the
   [Kiln Linux](https://github.com/kilnlinux/Kiln-Linux) repository, along with
@@ -88,7 +87,7 @@ uses it.
 ## Layout
 
 ```
-hub/Main.qml     the whole interface (Kirigami)
+hub/Main.qml     the whole interface (Qt Quick Controls, Basic style)
 hub/main.cpp     starts the app, handles --tab
 common/runner.*  runs kilnctl, streams its output, uses pkexec for changes
 data/            desktop entry
@@ -103,5 +102,6 @@ removing through it has not been tested end to end yet. Bugs and ideas go to the
 
 ## License
 
-[MIT](LICENSE). Kiln Hub uses Qt and KDE Frameworks (Kirigami), which keep
-their own licences (LGPL). Kiln Linux is not affiliated with or endorsed by KDE.
+[MIT](LICENSE). Kiln Hub uses Qt, which keeps its own licence (LGPL).
+Fonts Sora and Instrument Sans come from `/usr/share/fonts/kiln/` (installed
+by Kiln's `install-theme.sh`), IBM Plex Mono from `ttf-ibm-plex`; without them it falls back to the system font.

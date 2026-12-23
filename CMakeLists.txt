@@ -7,7 +7,7 @@ qt_standard_project_setup(REQUIRES 6.5)
 qt_policy(SET QTP0004 NEW)
 
 qt_add_executable(kiln-hub hub/main.cpp common/runner.cpp common/runner.h)
-# NO_IMPORT_SCAN: imports (Kirigami) resolve at run time; the scan is for static builds.
+# NO_IMPORT_SCAN: imports resolve at run time; the scan is for static builds.
 qt_add_qml_module(kiln-hub URI KilnHub NO_IMPORT_SCAN QML_FILES hub/Main.qml)
 target_include_directories(kiln-hub PRIVATE common)
 target_link_libraries(kiln-hub PRIVATE Qt6::Quick Qt6::QuickControls2)
