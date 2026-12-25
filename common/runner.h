@@ -12,7 +12,7 @@ class Runner : public QObject {
     Q_PROPERTY(bool live READ live CONSTANT)
 public:
     using QObject::QObject;
-    bool busy() const { return m_busy; }
+    bool busy() const { return m_active > 0; }
     bool live() const;
 
     // tag comes back in finished() so QML knows which request ended.
@@ -30,5 +30,5 @@ signals:
 
 private:
     void start(const QString &tag, const QString &program, const QStringList &args, bool stream);
-    bool m_busy = false;
+    int m_active = 0;
 };

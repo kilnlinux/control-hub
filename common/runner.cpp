@@ -39,18 +39,19 @@ void Runner::start(const QString &tag, const QString &program, const QStringList
         emit finished(tag, st == QProcess::NormalExit ? code : -1, QString::fromUtf8(*out), err);
         delete out;
         p->deleteLater();
-        m_busy = false;
+        --m_active;
         emit busyChanged();
     });
-    connect(p, &QProcess::errorOccurred, this, [this, p, tag](QProcess::ProcessError e) {
+    connect(p, &QProcess::errorOccurred, this, [this, p, tag, out](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart) {
+            delete out;
             emit finished(tag, -1, QString(), p->program() + QStringLiteral(" could not be started"));
             p->deleteLater();
-            m_busy = false;
+            --m_active;
             emit busyChanged();
         }
     });
-    m_busy = true;
+    ++m_active;
     emit busyChanged();
     p->start(program, args);
 }
