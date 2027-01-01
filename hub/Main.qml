@@ -83,7 +83,7 @@ ApplicationWindow {
     }
     function show(i) { current = i }
     function bytes(n) {
-        return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB"
+        return n === 0 ? "0 B" : n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB"
     }
 
     Shortcut { sequence: "Ctrl+B"; onActivated: win.railOpen = !win.railOpen }
@@ -98,6 +98,17 @@ ApplicationWindow {
         target: runner
         function onOutput(line) { win.log += line + "\n" }
         function onFinished(tag, code, out, err) {
+            if (tag === "doctor" || tag === "history") {
+                if (code !== 0) { win.error = err.trim() || "Could not load report"; return }
+                try {
+                    const entries = JSON.parse(out)
+                    health.title = tag === "history" ? "Recent package changes" : "System health"
+                    health.report = tag === "history" ? (entries.join("\n") || "No package changes recorded.") : entries.map(r => r.name + "\n" +
+                        (r.issues && r.issues.length ? r.issues.join("\n") : "OK")).join("\n\n")
+                    health.open()
+                } catch (e) { win.error = "Could not read system checks: " + e }
+                return
+            }
             if (tag === "plan") { planDialog.load(code, out, err); return }
             if (["modules", "apps", "kernels", "updates"].indexOf(tag) >= 0) {
                 if (tag === "updates") { win.checking = false; win.checkedAt = new Date() }
@@ -842,6 +853,22 @@ ApplicationWindow {
                         : (runner.live ? "Live session · " : "") + "kilnctl ready"
                           + (win.updates !== null ? " · " + (win.updates.length ? win.updates.length + " updates" : "up to date") + " · checked " + Qt.formatTime(win.checkedAt) : "")
                 }
+                Act {
+                    visible: win.current === 3
+                    text: "Arch news"
+                    onClicked: Qt.openUrlExternally("https://archlinux.org/news/")
+                }
+                Act {
+                    visible: win.current === 3
+                    text: "History"
+                    enabled: !runner.busy
+                    onClicked: runner.query("history", ["update", "history"])
+                }
+                Act {
+                    text: "System health"
+                    enabled: !runner.busy
+                    onClicked: runner.query("doctor", ["doctor"])
+                }
                 Act { visible: win.log !== ""; text: "Log"; onClicked: logDialog.open() }
             }
         }
@@ -897,7 +924,8 @@ ApplicationWindow {
                         const rows = []
                         if (planDialog.enabling) {
                             if (p.modules && p.modules.length > 1) rows.push(["Also turns on", planDialog.list(p.modules.filter(x => x !== planDialog.target.id))])
-                            rows.push(["Installs", p.install && p.install.length ? planDialog.list(p.install) + " (" + win.bytes(p.installed_size_bytes) + ")" : "Nothing new"])
+                            rows.push(["Installs", p.install && p.install.length ? planDialog.list(p.install) : "Nothing new"])
+                            if (p.install && p.install.length) rows.push(["With dependencies", win.bytes(p.download_size_bytes) + " download, ~" + win.bytes(p.installed_size_bytes) + " installed, excluding system updates"])
                             if (p.present && p.present.length) rows.push(["Already installed", planDialog.list(p.present)])
                         } else {
                             rows.push(["Removes", p.remove && p.remove.length ? planDialog.list(p.remove) : "Nothing"])
@@ -939,8 +967,10 @@ ApplicationWindow {
         }
     }
 
-    Sheet {
-        id: logDialog
+    component Report: Sheet {
+        id: reportSheet
+        property string report
+        property string title
         width: Math.min(win.width - 48, 760)
         ColumnLayout {
             width: parent.width
@@ -949,8 +979,8 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.margins: 12
                 Layout.leftMargin: 20
-                Caption { text: "Log · " + (win.pendingLabel || "kilnctl"); Layout.fillWidth: true }
-                Act { text: "Close"; onClicked: logDialog.close() }
+                Caption { text: reportSheet.title; Layout.fillWidth: true }
+                Act { text: "Close"; onClicked: reportSheet.close() }
             }
             Rectangle { Layout.fillWidth: true; height: 1; color: win.line }
             ScrollView {
@@ -958,7 +988,8 @@ ApplicationWindow {
                 Layout.preferredHeight: Math.min(440, win.height - 160)
                 TextArea {
                     readOnly: true
-                    text: win.log
+                    text: reportSheet.report
+                    textFormat: TextEdit.PlainText
                     color: win.bone
                     font.family: win.mono
                     font.pixelSize: 12
@@ -971,4 +1002,6 @@ ApplicationWindow {
             }
         }
     }
+    Report { id: logDialog; title: "Log · " + (win.pendingLabel || "kilnctl"); report: win.log }
+    Report { id: health }
 }
